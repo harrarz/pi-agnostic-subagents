@@ -2,7 +2,7 @@ import { RpcTransport } from "./rpc-transport.js";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { OutputPresenter } from "./presentation.js";
-import { WorktreeError, WorktreeManager, worktreeMembers, worktreeRoot, type Isolation, type RunWorktrees, type WorktreeBundleInfo, type WorktreeRepoInput } from "./worktrees.js";
+import { WorktreeError, WorktreeManager, worktreeMembers, worktreeRoot, type Isolation, type WorktreeBundleInfo, type WorktreeRepoInput } from "./worktrees.js";
 import { spawn as spawnChild } from "node:child_process";
 import { chmod, lstat, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -37,17 +37,6 @@ export interface StartInput extends StartRecipeInput {
 	timeoutMs?: number;
 }
 
-export interface RunTerminalNotice extends RunWorktrees {
-	label?: string;
-	finalAnswer?: string;
-	protocolWarning?: string;
-	id: string;
-	profile: string;
-	state: RunState;
-	exitCode?: number | null;
-	error?: { code: string; message: string };
-}
-
 export interface SupervisorOptions {
 	paths: SupervisorPaths;
 	sessionId: string;
@@ -55,7 +44,7 @@ export interface SupervisorOptions {
 	maxLogBytes?: number;
 	outputTailBytes?: number;
 	stopGraceMs?: number;
-	onRunTerminal?: (notice: RunTerminalNotice) => void;
+	onRunTerminal?: (run: RunSummary) => void;
 }
 
 export interface StartResult {
@@ -731,18 +720,7 @@ export class Supervisor {
 				job.record.notifiedAt = new Date().toISOString();
 				await this.store.persist(job.record);
 				try {
-					this.options.onRunTerminal({
-						id: job.record.id,
-						label: job.record.label,
-						finalAnswer: job.record.presentation?.finalAnswer,
-						protocolWarning: job.record.presentation?.protocolWarning,
-						profile: job.record.profile,
-						...(job.record.worktree ? { worktree: structuredClone(job.record.worktree) } : {}),
-						...(job.record.worktreeBundle ? { worktreeBundle: structuredClone(job.record.worktreeBundle) } : {}),
-						state: job.record.state,
-						...(job.record.exitCode !== undefined ? { exitCode: job.record.exitCode } : {}),
-						...(job.record.error ? { error: job.record.error } : {}),
-					});
+					this.options.onRunTerminal(this.store.summary(job.record));
 				} catch {
 					// A notification failure must not change the process outcome or replay it.
 				}

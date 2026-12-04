@@ -85,7 +85,7 @@ export function attachRunWidget(ctx: PiContext, supervisor: Supervisor): () => v
 				observed.delete(id);
 				completion.finished++;
 				if (run.state === "cancelled") completion.cancelled++;
-				else if (run.state !== "exited" || run.exitCode !== 0 || run.error || run.signal) completion.failed++;
+				else if (run.state !== "exited" || run.exitCode !== 0 || run.error || run.signal || run.presentation?.reportedError) completion.failed++;
 			}
 			for (const run of active) observed.add(run.id);
 			if (active.length) {

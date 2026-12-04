@@ -12,6 +12,8 @@ export interface RunPresentation {
 	finalAnswer?: string;
 	answerTruncated?: boolean;
 	protocolWarning?: string;
+	/** Explicit failure of the current agent turn, distinct from a decoding warning. */
+	reportedError?: string;
 	transcript: TranscriptEntry[];
 	transcriptTruncated?: boolean;
 }
@@ -52,7 +54,6 @@ export class OutputPresenter {
 	private textTruncated = false;
 	private candidate?: string;
 	private settled = false;
-	private protocolFailed = false;
 	private readonly tools = new Map<string, string>();
 
 	constructor(readonly protocol: OutputProtocol) {}
@@ -72,10 +73,10 @@ export class OutputPresenter {
 				this.state.answerTruncated = this.textTruncated;
 			}
 		} else if (this.protocol !== "raw") {
-			if (publishAnswer && this.settled && !this.protocolFailed && this.candidate) {
+			if (publishAnswer && this.settled && !this.state.reportedError && this.candidate) {
 				this.state.finalAnswer = this.candidate;
 				this.state.answerTruncated = this.candidate.endsWith("… [truncated]");
-			} else if (publishAnswer && !this.settled) {
+			} else if (publishAnswer && !this.settled && !this.state.reportedError) {
 				this.warn("No settled final answer received; inspect diagnostics.");
 			}
 		}
@@ -122,7 +123,7 @@ export class OutputPresenter {
 			case "turn_start":
 				this.settled = false;
 				this.candidate = undefined;
-				this.protocolFailed = false;
+				delete this.state.reportedError;
 				this.state.activity = "Working";
 				break;
 			case "message_update": {
@@ -160,8 +161,7 @@ export class OutputPresenter {
 				const hasTools = Array.isArray(message.content) && message.content.some((part) => object(part).type === "toolCall");
 				this.candidate = !hasTools && typeof message.stopReason === "string" && ["stop", "end"].includes(message.stopReason) ? text || undefined : undefined;
 				if (message.stopReason === "error" || message.stopReason === "aborted") {
-					this.protocolFailed = true;
-					this.warn(typeof message.errorMessage === "string" ? boundedText(message.errorMessage, 300) : `Agent response ${message.stopReason}`);
+					this.reportError(typeof message.errorMessage === "string" && message.errorMessage.trim() ? boundedText(message.errorMessage, 300) : `Agent response ${message.stopReason}`);
 				}
 				break;
 			}
@@ -172,7 +172,10 @@ export class OutputPresenter {
 			case "compaction_start": this.state.activity = "Compacting context"; break;
 			case "agent_settled":
 				this.settled = true;
-				if (event.aborted === true) { this.protocolFailed = true; this.candidate = undefined; }
+				if (event.aborted === true) {
+					this.reportError(this.state.reportedError ?? "Agent response aborted");
+					this.candidate = undefined;
+				}
 				this.state.activity = "Settled; awaiting process exit";
 				break;
 		}
@@ -182,19 +185,18 @@ export class OutputPresenter {
 		if (event.type === "turn.started") {
 			this.settled = false;
 			this.candidate = undefined;
-			this.protocolFailed = false;
+			delete this.state.reportedError;
 			this.tools.clear();
 			this.state.activity = "Working";
 		} else if (event.type === "turn.completed") {
 			this.settled = true;
 			this.state.activity = "Settled; awaiting process exit";
 		} else if (event.type === "turn.failed" || event.type === "error") {
-			this.protocolFailed = true;
 			this.candidate = undefined;
 			this.settled = true;
 			const message = object(event.error).message ?? event.message;
-			const error = typeof message === "string" ? boundedText(message, 300) : "Agent reported a protocol error; inspect diagnostics.";
-			this.warn(error);
+			const error = typeof message === "string" && message.trim() ? boundedText(message, 300) : "Agent reported a protocol error; inspect diagnostics.";
+			this.reportError(error);
 			this.add("error", error);
 			this.state.activity = "Agent reported an error";
 		} else if (typeof event.type === "string" && ["item.started", "item.updated", "item.completed"].includes(event.type)) {
@@ -232,7 +234,7 @@ export class OutputPresenter {
 		if (event.type === "system" && event.subtype === "init") {
 			this.settled = false;
 			this.candidate = undefined;
-			this.protocolFailed = false;
+			delete this.state.reportedError;
 			this.tools.clear();
 			this.state.activity = "Working";
 		} else if (event.type === "assistant") {
@@ -266,10 +268,9 @@ export class OutputPresenter {
 			this.tools.clear();
 			const result = typeof event.result === "string" ? boundedText(event.result, MAX_ANSWER_CHARS) : "";
 			if (event.is_error === true || event.subtype !== "success") {
-				this.protocolFailed = true;
 				this.candidate = undefined;
-				const error = boundedText(result || `Agent run ended with ${typeof event.subtype === "string" ? event.subtype : "an error"}; inspect diagnostics.`, 300);
-				this.warn(error);
+				const error = boundedText(result.trim() || `Agent run ended with ${typeof event.subtype === "string" ? event.subtype : "an error"}; inspect diagnostics.`, 300);
+				this.reportError(error);
 				this.add("error", error);
 				this.state.activity = "Agent reported an error";
 			} else {
@@ -277,6 +278,11 @@ export class OutputPresenter {
 				this.state.activity = "Settled; awaiting process exit";
 			}
 		}
+	}
+
+	private reportError(message: string): void {
+		this.state.reportedError = message;
+		this.warn(message);
 	}
 
 	private warn(message: string): void {

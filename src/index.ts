@@ -2,7 +2,9 @@ import type { PiExtensionApi, PiContext } from "./pi-api.js";
 import { getSupervisorPaths, loadSupervisorConfig } from "./config.js";
 import { registerAgentCommands } from "./commands.js";
 import { registerAgentTools } from "./tools.js";
-import { Supervisor, type RunTerminalNotice, type StartInput } from "./supervisor.js";
+import { Supervisor, type StartInput } from "./supervisor.js";
+import type { RunSummary } from "./run-store.js";
+import { completionCard, registerCompletionRenderer, COMPLETION_ENTRY } from "./completion.js";
 import { ModelSettings, openModelSettings } from "./model-settings.js";
 import { attachRunWidget } from "./ui.js";
 import { oneLine, safeText } from "./display.js";
@@ -17,9 +19,10 @@ interface ActiveSession {
 	disposeUI: () => void;
 }
 
-function processMessage(notice: RunTerminalNotice): string {
+function processMessage(notice: RunSummary): string {
 	if (notice.state === "exited") {
-		const result = notice.finalAnswer ? `\n${oneLine(notice.finalAnswer, 500)}` : notice.protocolWarning ? `\n${oneLine(notice.protocolWarning, 300)}` : "\nNo final answer extracted; inspect diagnostics with /agent.";
+		const { finalAnswer, protocolWarning } = notice.presentation ?? {};
+		const result = finalAnswer ? `\n${oneLine(finalAnswer, 500)}` : protocolWarning ? `\n${oneLine(protocolWarning, 300)}` : "\nNo final answer extracted; inspect diagnostics with /agent.";
 		return safeText(`Agent process exited${notice.exitCode === undefined || notice.exitCode === null ? "" : ` with code ${notice.exitCode}`}. Run ${notice.id}. ${notice.label ? `${oneLine(notice.label, 80)}. ` : ""}Exit status does not establish task correctness.${result}`);
 	}
 	if (notice.state === "cancelled") return `Agent process was cancelled. Run ${notice.id}.`;
@@ -27,7 +30,7 @@ function processMessage(notice: RunTerminalNotice): string {
 	return `Agent process ended as ${notice.state}. Run ${notice.id}.${notice.error ? ` ${notice.error.message}` : ""}`;
 }
 
-function terminalMessage(notice: RunTerminalNotice): string {
+function terminalMessage(notice: RunSummary): string {
 	const workspace = notice.worktreeBundle ? `\nWorktree bundle: ${notice.worktreeBundle.path}. Use /agent show ${notice.id} for checkout states.`
 		: notice.worktree ? `\nWorktree: ${notice.worktree.path} (${notice.worktree.state})\nBranch: ${notice.worktree.branch}. No automatic commit or merge.` : "";
 	return safeText(processMessage(notice) + workspace);
@@ -36,6 +39,7 @@ function terminalMessage(notice: RunTerminalNotice): string {
 export default function agentSupervisorExtension(pi: PiExtensionApi): void {
 	// Inherited/custom workers must never acquire this supervisor's delegation tools.
 	if (process.env[WORKER_ENV] === "1") return;
+	registerCompletionRenderer(pi);
 	let active: ActiveSession | undefined;
 
 	const getConfig = async (ctx: PiContext): Promise<SupervisorConfig> => {
@@ -59,7 +63,11 @@ export default function agentSupervisorExtension(pi: PiExtensionApi): void {
 			paths,
 			sessionId,
 			parentCwd: ctx.cwd,
-			...(ctx.hasUI ? { onRunTerminal: (notice) => ctx.ui.notify(terminalMessage(notice), notice.state === "interrupted" ? "warning" : "info") } : {}),
+			...(ctx.hasUI ? { onRunTerminal: (run) => {
+				if (ctx.mode === "tui") {
+					if (ctx.sessionManager.getSessionId() === run.sessionId) pi.appendEntry(COMPLETION_ENTRY, completionCard(run));
+				} else ctx.ui.notify(terminalMessage(run), run.state === "interrupted" ? "warning" : "info");
+			} } : {}),
 		});
 		await supervisor.initialize();
 		if (ctx.hasUI) for (const warning of supervisor.recoveryWarnings) ctx.ui.notify(safeText(warning), "warning");

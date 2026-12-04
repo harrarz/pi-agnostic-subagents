@@ -282,9 +282,14 @@ def smoke(mode, live):
             terminal.pump(0.15)
             preferences = json.loads((terminal.config / "settings.json").read_text())
             assert preferences["models"]["selectable"] == "test-model-a"
+            before_card = len(terminal.captured)
             terminal.command("/agent run --label saved-model --profile selectable -- settings proof")
             saved = terminal.wait_run("saved-model", "exited")
             assert saved["model"] == "test-model-a"
+            terminal.pump(0.3)
+            card = terminal.captured[before_card:].decode("utf-8", errors="replace")
+            assert "● Success (exit 0)" in card and "OUT:settings proof" in card
+            assert "Exit status does not establish" not in card
             terminal.command("/agent run --label explicit-model --profile selectable --model test-model-b -- override proof")
             explicit = terminal.wait_run("explicit-model", "exited")
             assert explicit["model"] == "test-model-b"
@@ -396,6 +401,8 @@ def smoke(mode, live):
             assert next(run for run in terminal.records() if run["id"] == peer["id"])["state"] == "running"
             terminal.stop_from_browser(peer)
 
+            terminal.command('/agent run --label bad-exit --profile selectable -- {"mode":"exit","code":7}')
+            assert terminal.wait_run("bad-exit", "exited")["exitCode"] == 7
             terminal.command('/agent run --label deadline --profile fake --timeout-ms 300 -- {"mode":"sleep","ms":60000}')
             timed_out = terminal.wait_run("deadline", "timed_out")
             assert group_gone(timed_out), "timeout must clean up the process group"
@@ -420,7 +427,7 @@ def smoke(mode, live):
             terminal.process.wait(timeout=5)
             assert terminal.process.returncode == 0
             text = terminal.captured.decode("utf-8", errors="replace")
-            for required in ["auth-check", "Final answer", expected, "Transcript", "Agents · 3 active", "timed out", "Stop selected agent"]:
+            for required in ["auth-check", "Final answer", expected, "Transcript", "Agents · 3 active", "● Timed out", "● Error", "Child process exited with code 7", "Stop selected agent"]:
                 assert required in text, f"{mode}: missing {required!r} in terminal capture"
             for forbidden in ["TypeError", "Extension Error", "Concurrency limit", "CAPACITY_FULL"]:
                 assert forbidden not in text, f"{mode}: leaked {forbidden!r}"

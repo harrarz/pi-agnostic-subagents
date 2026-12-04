@@ -70,13 +70,15 @@ test("tool-calling text and intermediate responses are not final answers", () =>
 
 test("retry and subsequent turn discard stale answer candidates", () => {
 	const presenter = new OutputPresenter("pi-jsonl");
-	answer(presenter, "stale");
+	answer(presenter, "stale", "error");
+	assert.equal(presenter.state.reportedError, "Agent response error");
 	event(presenter, { type: "auto_retry_start" });
 	event(presenter, { type: "turn_start" });
 	answer(presenter, "current");
 	event(presenter, { type: "agent_settled", aborted: false });
 	presenter.finish(true);
 	assert.equal(presenter.state.finalAnswer, "current");
+	assert.equal(presenter.state.reportedError, undefined);
 });
 
 test("protocol failure, abort, incomplete stream and process failure never publish an answer", () => {
@@ -164,6 +166,8 @@ test("Claude Code failed, missing or unsuccessful results never publish an answe
 		presenter.finish(publish);
 		assert.equal(presenter.state.finalAnswer, undefined, name);
 		assert.match(presenter.state.protocolWarning!, warning, name);
+		if (name === "error result" || name === "turn limit") assert.match(presenter.state.reportedError!, warning, name);
+		else assert.equal(presenter.state.reportedError, undefined, name);
 	}
 	const processFailure = new OutputPresenter("claude-stream-json");
 	claudeResult(processFailure);

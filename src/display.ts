@@ -34,27 +34,44 @@ const STATE_COLOURS = {
 	gray: { dark: rgbColor(148, 163, 184), light: rgbColor(100, 116, 139) },
 };
 
-/** Colour describes process state only; the text remains meaningful without colour. */
-export function stateIndicator(run: RunSummary, theme: Theme): string {
-	let colour: keyof typeof STATE_COLOURS;
-	let label: string = run.state.replaceAll("_", " ");
+export interface StatusBadge { label: string; colour: keyof typeof STATE_COLOURS }
+
+/** A display interpretation, never a new lifecycle state or a judgment of task quality. */
+export function runBadge(run: RunSummary, now = Date.now()): StatusBadge {
 	switch (run.state) {
-		case "queued": colour = "amber"; break;
-		case "starting":
-		case "running": colour = "blue"; break;
-		case "stopping": colour = "yellow"; break;
-		case "cancelled": colour = "gray"; break;
+		case "queued": return { label: "queued", colour: "amber" };
+		case "starting": return { label: "starting", colour: "blue" };
+		case "running": {
+			const last = run.presentation?.lastActivityAt ?? run.startedAt;
+			if (run.outputProtocol && run.outputProtocol !== "raw" && last) {
+				const minutes = Math.floor((now - Date.parse(last)) / 60_000);
+				if (minutes >= 2) return { label: `quiet · no stdout for ${minutes}m`, colour: "yellow" };
+			}
+			return { label: "running", colour: "blue" };
+		}
+		case "stopping": return { label: "stopping", colour: "yellow" };
+		case "cancelled": return { label: "Cancelled", colour: "gray" };
+		case "timed_out": return { label: "Timed out", colour: "yellow" };
+		case "interrupted": return { label: "Interrupted", colour: "red" };
+		case "launch_failed": return { label: "Launch failed", colour: "red" };
 		case "exited":
-			label = `exited (${run.exitCode ?? oneLine(run.signal ?? "unknown")})${run.error ? " · error" : ""}`;
-			colour = run.error || run.signal || (run.exitCode != null && run.exitCode !== 0) ? "red" : run.exitCode === 0 ? "green" : "gray";
-			break;
-		default: colour = "red";
+			if (run.error || run.signal || (run.exitCode != null && run.exitCode !== 0) || run.presentation?.reportedError) return { label: "Error", colour: "red" };
+			if (run.exitCode == null) return { label: "Unknown exit", colour: "gray" };
+			if (run.presentation?.protocolWarning && !run.presentation.finalAnswer) return { label: "Output warning", colour: "amber" };
+			return { label: "Success (exit 0)", colour: "green" };
 	}
-	return styleText(`● ${label}`, { fg: STATE_COLOURS[colour][theme.appearance === "light" ? "light" : "dark"] }, getTerminalColorMode());
+}
+
+export function paintBadge(badge: StatusBadge, theme: Theme): string {
+	return styleText(`● ${oneLine(badge.label, 48)}`, { fg: STATE_COLOURS[badge.colour][theme.appearance === "light" ? "light" : "dark"] }, getTerminalColorMode());
+}
+
+export function stateIndicator(run: RunSummary, theme: Theme, now = Date.now()): string {
+	return paintBadge(runBadge(run, now), theme);
 }
 
 export function runLine(run: RunSummary, now = Date.now(), theme?: Theme): string {
-	return `${runTitle(run)} · ${theme ? stateIndicator(run, theme) : run.state} · ${elapsed(run, now)}${run.worktreeBundle ? ` · ${run.worktreeBundle.members.length} worktrees` : run.isolation === "worktree" ? " · worktree" : ""}`;
+	return `${runTitle(run)} · ${theme ? stateIndicator(run, theme, now) : run.state} · ${elapsed(run, now)}${run.worktreeBundle ? ` · ${run.worktreeBundle.members.length} worktrees` : run.isolation === "worktree" ? " · worktree" : ""}`;
 }
 
 export function bundleLines(bundle: WorktreeBundleInfo): string[] {

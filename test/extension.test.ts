@@ -64,7 +64,11 @@ function fakePi() {
 	const tools = new Map<string, any>();
 	const commands = new Map<string, any>();
 	const handlers = new Map<string, Function[]>();
+	const entries: Array<{ type: string; data: unknown }> = [];
+	const renderers = new Map<string, Function>();
 	const pi = {
+		registerEntryRenderer(type: string, render: Function) { renderers.set(type, render); },
+		appendEntry(type: string, data: unknown) { entries.push({ type, data }); },
 		registerTool(tool: any) { tools.set(tool.name, tool); },
 		registerCommand(name: string, command: any) { commands.set(name, command); },
 		on(event: string, handler: Function) {
@@ -74,7 +78,7 @@ function fakePi() {
 			return () => {};
 		},
 	};
-	return { pi, tools, commands, handlers };
+	return { pi, tools, commands, handlers, entries, renderers };
 }
 
 function context(project: string, sessionId: string, mode: "tui" | "rpc" | "json" | "print", hasUI: boolean) {
@@ -270,7 +274,7 @@ test("keeps model tools usable without UI and guards the bare picker outside TUI
 test("opens the live TUI browser, attaches its widget and confirms manual stop", async () => {
 	const { project, cleanup } = await setup();
 	try {
-		const { pi, tools, commands, handlers } = fakePi();
+		const { pi, tools, commands, handlers, entries, renderers } = fakePi();
 		extension(pi as unknown as PiExtensionApi);
 		const ui = context(project, "extension-tui-session", "tui", true);
 		for (const handler of handlers.get("session_start") ?? []) await handler({ type: "session_start", reason: "startup" }, ui.ctx);
@@ -289,7 +293,16 @@ test("opens the live TUI browser, attaches its widget and confirms manual stop",
 		assert.equal(ui.selectCalls, 0);
 		assert.ok(ui.widgets.has("agent-supervisor"));
 		assert.match(ui.browserLines[0].join("\n"), /main.*parent session/);
-		assert.match(ui.browserLines[0].join("\n"), /exited/);
+		assert.match(ui.browserLines[0].join("\n"), /Success \(exit 0\)/);
+		const deadline = Date.now() + 2000;
+		while (!entries.length && Date.now() < deadline) await new Promise((done) => setTimeout(done, 10));
+		assert.equal(entries.length, 1);
+		const entry = entries[0];
+		const lines = renderers.get(entry.type)!(entry, { expanded: false }, { fg: (_name: string, text: string) => text }).render(90);
+		assert.equal(lines.length, 2);
+		assert.match(lines[0], /● Success \(exit 0\).*auth-fix/);
+		assert.match(lines[1], /OUT:Task from command/);
+		assert.ok(ui.notices.every(({ message }) => !message.includes("Agent process exited")));
 		await command.handler(`show ${id}`, ui.ctx);
 		assert.equal(ui.customCalls, 2);
 		assert.match(ui.browserLines[1].join("\n"), /Final answer/);

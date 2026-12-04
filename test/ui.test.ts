@@ -5,7 +5,8 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { AgentBrowser, attachRunWidget, watchRuns, widgetLines } from "../src/ui.js";
 import { browserActions, executeBrowserRequest, type BrowserRequest } from "../src/ui-actions.js";
 import type { PiCommandContext } from "../src/pi-api.js";
-import { safeText } from "../src/display.js";
+import { runBadge, safeText } from "../src/display.js";
+import { completionCard, renderCompletion } from "../src/completion.js";
 import { registerAgentTools, renderAgentResult } from "../src/tools.js";
 import type { RunSummary } from "../src/run-store.js";
 import type { Supervisor } from "../src/supervisor.js";
@@ -49,6 +50,54 @@ function browser(fake = new FakeSupervisor(), height = 24) {
 	const view = new AgentBrowser(fake.asSupervisor(), theme, keys, () => { renders++; }, () => dimensions.rows, () => { closed = true; });
 	return { fake, view, dimensions, get renders() { return renders; }, get closed() { return closed; } };
 }
+
+test("completion cards distinguish process exits, worker errors, and warnings", () => {
+	const clean = { ...run(1, "exited"), exitCode: 0 };
+	for (const [changes, label, colour, message] of [
+		[{}, "Success (exit 0)", "green", "No final answer extracted."],
+		[{ exitCode: null }, "Unknown exit", "gray", "No exit code was recorded."],
+		[{ exitCode: 7 }, "Error", "red", "Process exited with code 7."],
+		[{ signal: "SIGINT" }, "Error", "red", "Stopped by SIGINT."],
+		[{ presentation: { reportedError: "Provider refused" } }, "Error", "red", "Provider refused"],
+		[{ exitCode: 2, error: { code: "PROCESS_EXIT", message: "exit 2" }, presentation: { reportedError: "Invalid API key" } }, "Error", "red", "Invalid API key"],
+		[{ presentation: { protocolWarning: "Missing result" } }, "Output warning", "amber", "Missing result"],
+		[{ state: "launch_failed", error: { code: "LAUNCH_FAILED", message: "Missing CLI" } }, "Launch failed", "red", "Missing CLI"],
+		[{ state: "interrupted", error: { code: "CLEANUP_UNVERIFIED", message: "Check processes" } }, "Interrupted", "red", "Check processes"],
+		[{ state: "timed_out", error: { code: "TIMEOUT", message: "Time limit reached" } }, "Timed out", "yellow", "Time limit reached"],
+		[{ state: "cancelled", error: { code: "CANCELLED", message: "Stopped by user" } }, "Cancelled", "gray", "Stopped by user"],
+	] as const) {
+		const card = completionCard({ ...clean, ...changes });
+		assert.deepEqual(card.badge, { label, colour });
+		assert.equal(card.preview, message);
+	}
+});
+
+test("completion preview stays two safe, width-bounded lines; expansion identifies the run", () => {
+	const record = { ...run(1, "exited"), exitCode: 0, label: "Verify HUD\x1b]0;bad-title\x07",
+		presentation: { finalAnswer: "Added HUD tests.\n\x1b[31m" + "雪".repeat(500) } };
+	const card = completionCard(record);
+	assert.doesNotMatch(JSON.stringify(card), /bad-title|\\u001b|private\/combined/);
+	assert.ok(visibleWidth(card.preview) <= 160);
+	const compact = renderCompletion(card, false, theme);
+	for (const width of [1, 4, 20, 40, 100]) {
+		const lines = compact.render(width);
+		assert.equal(lines.length, 2);
+		assert.ok(lines.every((line) => visibleWidth(line) <= width));
+	}
+	assert.match(safeText(compact.render(100).join("\n")), /● Success \(exit 0\) · Verify HUD \[00000001\]\n  Added HUD tests\./);
+	assert.ok(!compact.render(100).join("\n").includes(record.id));
+	assert.ok(renderCompletion(card, true, theme).render(100).join("\n").includes(`/agent show ${record.id}`));
+});
+
+test("quiet is a reversible live display hint only for observable stdout", () => {
+	const time = Date.now();
+	const active = { ...run(1), outputProtocol: "pi-jsonl" as const, startedAt: new Date(time).toISOString() };
+	assert.equal(runBadge(active, time + 119_999).colour, "blue");
+	assert.deepEqual(runBadge(active, time + 120_000), { label: "quiet · no stdout for 2m", colour: "yellow" });
+	assert.equal(runBadge({ ...active, outputProtocol: "raw" }, time + 180_000).label, "running");
+	active.presentation = { lastActivityAt: new Date(time + 150_000).toISOString() };
+	assert.equal(runBadge(active, time + 180_000).label, "running");
+});
 
 test("browser renders parentage and status without reading diagnostic logs", () => {
 	const { fake, view } = browser();
