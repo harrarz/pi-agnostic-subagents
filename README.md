@@ -26,7 +26,7 @@ pi install npm:@harrarz/pi-agnostic-subagents
 /agent
 ```
 
-Use the browser to inspect, steer, stop, follow up, or rerun. `/agent settings` saves preferences; `/agent extensions` selects worker extensions; `/agent profiles` lists trusted launch profiles. Unsupported interactive actions are hidden. The model-facing tools are `agent_start`, `agent_get`, and `agent_stop`.
+Use the browser to inspect, steer, stop, follow up, or rerun. `/agent settings` saves preferences; `/agent extensions` selects worker extensions; `/agent profiles` lists trusted launch profiles. Unsupported interactive actions are hidden. The model-facing tools are `agent_start`, `agent_get`, `agent_steer`, and `agent_stop`.
 
 ## Know the boundaries
 
