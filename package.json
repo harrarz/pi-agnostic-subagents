@@ -1,17 +1,30 @@
 {
   "name": "@harrarz/pi-agnostic-subagents",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "author": "harrarz",
-  "keywords": ["pi-package", "pi-extension", "subagents", "coding-agents"],
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "subagents",
+    "coding-agents"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/harrarz/pi-agnostic-subagents.git"
   },
   "homepage": "https://github.com/harrarz/pi-agnostic-subagents#readme",
   "bugs": "https://github.com/harrarz/pi-agnostic-subagents/issues",
-  "publishConfig": { "access": "public" },
-  "files": ["src", "docs/configuration.md", "README.md", "LICENSE", "CHANGELOG.md"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "docs/configuration.md",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
